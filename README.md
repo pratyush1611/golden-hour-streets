@@ -13,7 +13,8 @@ Street geometries are fetched on-demand from the [PDOK Nationaal Wegenbestand (N
 - **Endpoint:** `https://service.pdok.nl/rws/nwbwegen/wfs/v1_0`
 - **Layer:** `nwbwegen:wegvakken` (road segments with street names)
 - **Format:** GeoJSON, EPSG:4326
-- **Cap:** 500 features per request
+- **Tiling:** viewport is split into 0.05° × 0.05° tiles (~3–4 km per side), each fetched concurrently (max 8 in parallel), deduplicated by `wvkId`
+- **Cap:** 1000 features per tile — dense tiles are flagged in the UI
 
 ### 2. Solar Calculation — `astral`
 
@@ -110,15 +111,15 @@ Open [http://localhost:8080](http://localhost:8080) in your browser.
 
 ## Using the App
 
-1. **Choose mode** — use the toggle at the top of the panel to switch between **Sunrise** and **Sunset**.
-2. **Select a date** — defaults to today; click the field to open a calendar picker or type `DD/MM/YYYY`.
-3. **Pan and zoom** to the neighbourhood you want to search. The bbox display updates live and warns you if the area is too large (max ~50 km per side).
+1. **Choose mode** — toggle at the top switches between **Sunrise** and **Sunset**. The button label, panel title, and compass colour update accordingly.
+2. **Select a date** — defaults to today; click to open a native calendar picker.
+3. **Pan and zoom** to the neighbourhood you want to search. The bbox display updates live and warns you if the area is too large (max 0.5° per side, ~50 km).
 4. **Adjust the threshold** — controls how strictly a street must align with the sun direction. 15° is a good default; lower is stricter.
-5. **Click the button** — the app fetches live street data, calculates the sun azimuth for the selected date, and renders results on the globe.
+5. **Click the button** — the viewport is split into tiles, all fetched concurrently, deduplicated, and filtered by alignment.
 6. **Read the results:**
    - Coloured lines = aligned streets (green → yellow by alignment score)
-   - Arrow = exact sun direction from the centre of the viewport (orange for sunset, gold for sunrise)
-   - Info panel shows event time (your local timezone), azimuth, and matched street count
+   - **Compass rose** in the panel shows the exact sun direction with the azimuth in degrees (orange for sunset, gold for sunrise)
+   - Info panel shows event time (your local timezone), matched street count, and a warning if any tiles were dense or failed to load
 
 ---
 
