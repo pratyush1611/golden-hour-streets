@@ -151,7 +151,7 @@ button:disabled { background: #555; cursor: not-allowed; }
 .legend-bar {
   height: 8px;
   border-radius: 4px;
-  background: linear-gradient(to right, #00cc44, #ccff00);
+  background: linear-gradient(to right, #5b4fcf, #c44baa, #ff6b35);
   margin-bottom: 4px;
 }
 

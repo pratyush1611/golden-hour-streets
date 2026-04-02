@@ -106,7 +106,8 @@
     })
   );
   osmLayer.saturation = 0.1;
-  osmLayer.brightness = 0.8;
+  osmLayer.brightness = 1.2;
+  osmLayer.contrast   = 0.6;  // pulls darks toward white without clipping
 
   // Layer 2 — PDOK achtergrondkaart grijs on top (Netherlands, transparent outside NL)
   const pdokLayer = viewer.imageryLayers.addImageryProvider(
@@ -118,7 +119,8 @@
       credit: "© Kadaster / PDOK",
     })
   );
-  pdokLayer.brightness = 0.75;
+  pdokLayer.brightness = 1.0;
+  pdokLayer.contrast   = 0.45;  // same wash — features stay visible
 
   // Start over the Netherlands
   viewer.camera.flyTo({
@@ -206,7 +208,11 @@
 
   function scoreToColor(score, minScore) {
     const t = Math.max(0, Math.min(1, (score - minScore) / (1.0 - minScore)));
-    return new Cesium.Color(t, 1.0, 0.0, 0.92);
+    // blue-purple (marginal) → orange (perfect)
+    const r = (91  + t * (255 - 91))  / 255;
+    const g = (79  + t * (107 - 79))  / 255;
+    const b = (207 + t * (53  - 207)) / 255;
+    return new Cesium.Color(r, g, b, 0.92);
   }
 
   function renderStreets(features, minScore) {
