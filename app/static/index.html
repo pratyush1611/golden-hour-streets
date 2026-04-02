@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sunset Finder</title>
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.118/Build/Cesium/Cesium.js"></script>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.118/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+  <link href="/static/style.css" rel="stylesheet">
+</head>
+<body>
+
+<div id="cesiumContainer"></div>
+
+<div id="controls">
+  <h2 id="panel-title">Sunset Street Finder</h2>
+
+  <div class="mode-toggle-row">
+    <span class="mode-label active-sunrise" id="label-sunrise">Sunrise</span>
+    <label class="toggle" title="Toggle sunrise / sunset">
+      <input type="checkbox" id="mode-toggle" checked>
+      <span class="toggle-slider"></span>
+    </label>
+    <span class="mode-label active-sunset" id="label-sunset">Sunset</span>
+  </div>
+
+  <label>Search Area</label>
+  <div class="bbox-display" id="bbox-display">Pan and zoom to set area</div>
+  <div class="bbox-hint" id="bbox-hint">Zoom in to a city neighbourhood</div>
+
+  <label>Date</label>
+  <input type="date" id="date-input">
+
+  <label>Alignment Threshold</label>
+  <div class="slider-row">
+    <input type="range" id="threshold" min="5" max="30" value="15"
+           oninput="document.getElementById('threshold-val').textContent = this.value + '°'">
+    <span class="slider-val" id="threshold-val">15°</span>
+  </div>
+
+  <button id="find-btn" onclick="findSunsetStreets()">Find Sunset Streets</button>
+
+  <div id="info-panel">
+    <div><span id="event-label">Sunset</span> (local): <strong id="sunset-time">—</strong></div>
+
+    <div id="compass-row">
+      <svg id="compass" viewBox="0 0 64 64" width="60" height="60">
+        <circle cx="32" cy="32" r="28" fill="rgba(0,0,0,0.2)" stroke="rgba(255,255,255,0.1)" stroke-width="1.5"/>
+        <line x1="32" y1="4"  x2="32" y2="9"  stroke="rgba(255,255,255,0.25)" stroke-width="1.5"/>
+        <line x1="60" y1="32" x2="55" y2="32" stroke="rgba(255,255,255,0.1)"  stroke-width="1"/>
+        <line x1="32" y1="60" x2="32" y2="55" stroke="rgba(255,255,255,0.1)"  stroke-width="1"/>
+        <line x1="4"  y1="32" x2="9"  y2="32" stroke="rgba(255,255,255,0.1)"  stroke-width="1"/>
+        <text x="32" y="17" text-anchor="middle" font-size="7" fill="#8b949e" font-family="sans-serif">N</text>
+        <text x="50" y="35" text-anchor="middle" font-size="6" fill="#6e7681" font-family="sans-serif">E</text>
+        <text x="32" y="52" text-anchor="middle" font-size="6" fill="#6e7681" font-family="sans-serif">S</text>
+        <text x="14" y="35" text-anchor="middle" font-size="6" fill="#6e7681" font-family="sans-serif">W</text>
+        <g id="compass-arrow" transform="rotate(0, 32, 32)">
+          <line x1="32" y1="32" x2="32" y2="16" stroke="#ff6b35" stroke-width="2.5" stroke-linecap="round"/>
+          <polygon points="32,11 28.5,17 35.5,17" fill="#ff6b35"/>
+        </g>
+      </svg>
+      <div class="compass-info">
+        <div id="compass-azimuth">—</div>
+        <div class="compass-unit">° from North</div>
+      </div>
+    </div>
+
+    <div>Aligned: <strong id="street-count">—</strong> / <span id="total-count">—</span> streets</div>
+    <div id="truncation-warn">—</div>
+  </div>
+
+  <div id="legend">
+    <div class="legend-title">Alignment score</div>
+    <div class="legend-bar"></div>
+    <div class="legend-labels"><span>At threshold</span><span>Perfect</span></div>
+  </div>
+
+  <div id="status"></div>
+</div>
+
+<script>
+  // Disable Ion entirely — we bring our own imagery
+  Cesium.Ion.defaultAccessToken = "";
+
+  const viewer = new Cesium.Viewer("cesiumContainer", {
+    baseLayer: false,   // prevents any Ion/default imagery from loading
+    terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+    baseLayerPicker: false,
+    geocoder: false,
+    homeButton: false,
+    sceneModePicker: true,
+    navigationHelpButton: false,
+    animation: false,
+    timeline: false,
+    fullscreenButton: false,
+    infoBox: true,
+    selectionIndicator: false,
+  });
+
+  // Layer 1 — OSM as global fallback, heavily desaturated
+  const osmLayer = viewer.imageryLayers.addImageryProvider(
+    new Cesium.UrlTemplateImageryProvider({
+      url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      credit: "© OpenStreetMap contributors",
+      maximumLevel: 19,
+    })
+  );
+  osmLayer.saturation = 0.1;
+  osmLayer.brightness = 0.8;
+
+  // Layer 2 — PDOK achtergrondkaart grijs on top (Netherlands, transparent outside NL)
+  const pdokLayer = viewer.imageryLayers.addImageryProvider(
+    new Cesium.WebMapServiceImageryProvider({
+      url: "https://service.pdok.nl/brt/achtergrondkaart/wms/v2_0",
+      layers: "grijs",
+      parameters: { format: "image/png", transparent: true },
+      maximumLevel: 19,
+      credit: "© Kadaster / PDOK",
+    })
+  );
+  pdokLayer.brightness = 0.75;
+
+  // Start over the Netherlands
+  viewer.camera.flyTo({
+    destination: Cesium.Cartesian3.fromDegrees(4.9, 52.37, 60000),
+    duration: 0,
+  });
+
+  // Default date input to today
+  document.getElementById("date-input").value =
+    new Date().toLocaleDateString("en-CA"); // gives YYYY-MM-DD in all locales
+
+  // ── Mode toggle ────────────────────────────────────────────────────────────
+
+  const modeToggle = document.getElementById("mode-toggle");
+
+  function getMode() {
+    return modeToggle.checked ? "sunset" : "sunrise";
+  }
+
+  modeToggle.addEventListener("change", () => {
+    const mode = getMode();
+    const isSunset = mode === "sunset";
+    document.getElementById("panel-title").textContent =
+      isSunset ? "Sunset Street Finder" : "Sunrise Street Finder";
+    document.getElementById("find-btn").textContent =
+      isSunset ? "Find Sunset Streets" : "Find Sunrise Streets";
+    document.getElementById("label-sunrise").style.opacity = isSunset ? "0.35" : "1";
+    document.getElementById("label-sunset").style.opacity  = isSunset ? "1"    : "0.35";
+  });
+
+  // Initialise label opacity
+  modeToggle.dispatchEvent(new Event("change"));
+
+  // ── Viewport bbox ──────────────────────────────────────────────────────────
+
+  const MAX_DEG = 0.5;
+
+  function getViewportBbox() {
+    const rect = viewer.camera.computeViewRectangle(viewer.scene.globe.ellipsoid);
+    if (!rect) return null;
+    return {
+      minlon: Cesium.Math.toDegrees(rect.west),
+      minlat: Cesium.Math.toDegrees(rect.south),
+      maxlon: Cesium.Math.toDegrees(rect.east),
+      maxlat: Cesium.Math.toDegrees(rect.north),
+    };
+  }
+
+  function updateBboxDisplay() {
+    const bbox = getViewportBbox();
+    const display = document.getElementById("bbox-display");
+    const hint   = document.getElementById("bbox-hint");
+
+    if (!bbox) {
+      display.textContent = "Unable to compute viewport";
+      return;
+    }
+
+    const spanLon = bbox.maxlon - bbox.minlon;
+    const spanLat = bbox.maxlat - bbox.minlat;
+    const str = `${bbox.minlon.toFixed(3)},${bbox.minlat.toFixed(3)},${bbox.maxlon.toFixed(3)},${bbox.maxlat.toFixed(3)}`;
+    display.textContent = str;
+
+    if (spanLon > MAX_DEG || spanLat > MAX_DEG) {
+      hint.textContent = "Zoom in — area too large (max 0.5°)";
+      hint.className = "bbox-hint warn";
+    } else {
+      const km = (Math.max(spanLon, spanLat) * 111).toFixed(1);
+      hint.textContent = `~${km} km across — good to search`;
+      hint.className = "bbox-hint";
+    }
+  }
+
+  // Update bbox display as the camera moves
+  viewer.camera.changed.addEventListener(updateBboxDisplay);
+  updateBboxDisplay();
+
+  // ── Rendering ──────────────────────────────────────────────────────────────
+
+  function setStatus(msg, isError = false) {
+    const el = document.getElementById("status");
+    el.textContent = msg;
+    el.className = isError ? "error" : "";
+  }
+
+  function scoreToColor(score, minScore) {
+    const t = Math.max(0, Math.min(1, (score - minScore) / (1.0 - minScore)));
+    return new Cesium.Color(t, 1.0, 0.0, 0.92);
+  }
+
+  function renderStreets(features, minScore) {
+    viewer.entities.removeAll();
+
+    for (const feature of features) {
+      const geom  = feature.geometry;
+      const score = feature.properties.alignment_score;
+      const color = scoreToColor(score, minScore);
+      const name  = feature.properties.sttNaam || "Unknown street";
+      const bearing = feature.properties.street_bearing;
+
+      const rings = geom.type === "MultiLineString"
+        ? geom.coordinates
+        : [geom.coordinates];
+
+      for (const ring of rings) {
+        const positions = ring.map(([lon, lat]) =>
+          Cesium.Cartesian3.fromDegrees(lon, lat)
+        );
+        viewer.entities.add({
+          name: `${name} — score ${(score * 100).toFixed(1)}%, bearing ${bearing}°`,
+          polyline: {
+            positions,
+            width: 4,
+            material: color,
+            clampToGround: true,
+          },
+        });
+      }
+    }
+  }
+
+  function updateCompass(azimuthDeg, mode) {
+    const color = mode === "sunrise" ? "#ffd166" : "#ff6b35";
+    const arrow = document.getElementById("compass-arrow");
+    arrow.setAttribute("transform", `rotate(${azimuthDeg}, 32, 32)`);
+    arrow.querySelector("line").setAttribute("stroke", color);
+    arrow.querySelector("polygon").setAttribute("fill", color);
+    document.getElementById("compass-azimuth").textContent = `${azimuthDeg}°`;
+  }
+
+  // ── Main action ────────────────────────────────────────────────────────────
+
+  async function findSunsetStreets() {
+    const bbox = getViewportBbox();
+    if (!bbox) {
+      setStatus("Cannot compute viewport bbox", true);
+      return;
+    }
+
+    const spanLon = bbox.maxlon - bbox.minlon;
+    const spanLat = bbox.maxlat - bbox.minlat;
+    if (spanLon > MAX_DEG || spanLat > MAX_DEG) {
+      setStatus("Zoom in first — area is too large (max 0.5° per side)", true);
+      return;
+    }
+
+    const bboxStr   = `${bbox.minlon},${bbox.minlat},${bbox.maxlon},${bbox.maxlat}`;
+    const threshold = parseFloat(document.getElementById("threshold").value);
+    const mode      = getMode();
+    const date      = document.getElementById("date-input").value; // YYYY-MM-DD
+    const btn = document.getElementById("find-btn");
+
+    btn.disabled = true;
+    setStatus("Tiling viewport and fetching streets…");
+    document.getElementById("info-panel").style.display = "none";
+    document.getElementById("legend").style.display = "none";
+
+    try {
+      const res = await fetch(
+        `/api/streets/aligned?bbox=${encodeURIComponent(bboxStr)}&threshold=${threshold}&mode=${mode}&date=${date}`
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+      const data = await res.json();
+
+      const eventLocal = new Date(data.sun_event.event_utc).toLocaleTimeString([], {
+        hour: "2-digit", minute: "2-digit",
+      });
+      document.getElementById("sunset-time").textContent = eventLocal;
+      document.getElementById("street-count").textContent = data.stats.total_aligned;
+      document.getElementById("total-count").textContent  = data.stats.total_fetched;
+      document.getElementById("truncation-warn").style.display =
+        (data.stats.truncated_tiles > 0 || data.stats.failed_tiles > 0) ? "block" : "none";
+      document.getElementById("truncation-warn").textContent =
+        data.stats.failed_tiles > 0
+          ? `${data.stats.failed_tiles} tile(s) failed to load — results may be incomplete`
+          : `${data.stats.truncated_tiles} dense tile(s) hit the feature cap — zoom in for full coverage`;
+      document.getElementById("event-label").textContent =
+        mode === "sunrise" ? "Sunrise" : "Sunset";
+      document.getElementById("info-panel").style.display = "block";
+      document.getElementById("legend").style.display = "block";
+
+      const centreLon = (bbox.minlon + bbox.maxlon) / 2;
+      const centreLat = (bbox.minlat + bbox.maxlat) / 2;
+      const minScore  = Math.cos(threshold * Math.PI / 180);
+
+      renderStreets(data.features, minScore);
+      updateCompass(data.sun_event.azimuth_deg, mode);
+
+      setStatus(`Done — ${data.stats.total_aligned} aligned streets from ${data.stats.total_fetched} fetched across ${data.stats.tile_count} tile(s).`);
+    } catch (err) {
+      setStatus(`Error: ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+</script>
+</body>
+</html>
