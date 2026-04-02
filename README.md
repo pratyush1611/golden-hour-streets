@@ -2,6 +2,8 @@
 
 Find streets in the Netherlands where you can see the sunset or sunrise — visualised on an interactive 3D globe.
 
+> **License:** Free for personal and open-source use. Commercial use is not permitted. See [LICENSE](LICENSE).
+
 ---
 
 ## How It Works
