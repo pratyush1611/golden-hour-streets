@@ -1,6 +1,6 @@
 # Sunset / Sunrise Finder
 
-Find streets in the Netherlands where you can see the sunset or sunrise — visualised on an interactive 3D globe.
+Find streets anywhere in the world where you can see the sunset or sunrise — visualised on an interactive 3D globe.
 
 > **License:** Free for personal and open-source use. Commercial use is not permitted. See [LICENSE](LICENSE).
 
@@ -8,15 +8,17 @@ Find streets in the Netherlands where you can see the sunset or sunrise — visu
 
 ## How It Works
 
-### 1. Street Data — PDOK NWB WFS (live, no download)
+### 1. Street Data — Overture Maps (global, live S3 query)
 
-Street geometries are fetched on-demand from the [PDOK Nationaal Wegenbestand (NWB)](https://www.pdok.nl/introductie/-/article/nationaal-wegen-bestand-nwb-wegen) via its OGC WFS 2.0 service. Only streets within the current viewport are requested — no bulk download or local database needed.
+Street geometries are queried on-demand from the [Overture Maps Foundation](https://overturemaps.org/) transportation dataset, stored as GeoParquet files on public AWS S3. Only streets within the current viewport are queried — no bulk download or local database needed.
 
-- **Endpoint:** `https://service.pdok.nl/rws/nwbwegen/wfs/v1_0`
-- **Layer:** `nwbwegen:wegvakken` (road segments with street names)
-- **Format:** GeoJSON, EPSG:4326
-- **Tiling:** viewport is split into 0.05° × 0.05° tiles (~3–4 km per side), each fetched concurrently (max 8 in parallel), deduplicated by `wvkId`
-- **Cap:** 1000 features per tile — dense tiles are flagged in the UI
+- **Source:** `s3://overturemaps-us-west-2/release/{OVERTURE_RELEASE}/theme=transportation/type=segment/`
+- **Query engine:** [DuckDB](https://duckdb.org/) with the `httpfs` and `spatial` extensions
+- **Filter:** road segments only (`subtype = 'road'`), excluding motorways and trunk roads
+- **Cap:** 2000 features per query — dense viewports are flagged in the UI
+- **Coverage:** global
+
+To update to a newer Overture release, change `OVERTURE_RELEASE` in [`app/services/overture.py`](app/services/overture.py).
 
 ### 2. Solar Calculation — `astral`
 
@@ -35,7 +37,7 @@ The azimuth varies significantly with season:
 
 ### 3. Alignment Algorithm — Cosine Similarity
 
-For each street segment (`MultiLineString` geometry from NWB):
+For each street segment (`LineString` or `MultiLineString` geometry from Overture):
 
 1. **Weighted street vector** — rather than using just the first and last point, all segment vectors are summed weighted by their length. This gives the correct average direction for curved streets.
 2. **Filters** — streets shorter than 50 m or with too much curvature (displacement-to-length ratio < 0.3) are excluded.
@@ -61,7 +63,7 @@ sunsetfinder/
 ├── app/
 │   ├── services/
 │   │   ├── solar.py         # Sunrise/sunset time + azimuth via astral
-│   │   └── wfs.py           # Async PDOK NWB WFS client
+│   │   └── overture.py      # DuckDB-based Overture Maps S3 client
 │   └── static/
 │       ├── index.html       # CesiumJS 3D frontend
 │       └── style.css        # UI styles (separated from HTML)
@@ -83,7 +85,7 @@ sunsetfinder/
 
 | Name | Type | Default | Description |
 |---|---|---|---|
-| `bbox` | string | required | `minlon,minlat,maxlon,maxlat` — max 0.5° per axis, Netherlands only |
+| `bbox` | string | required | `minlon,minlat,maxlon,maxlat` — max 0.5° per axis, any location globally |
 | `threshold` | float | `15.0` | Alignment angle in degrees (1–45) |
 | `mode` | string | `sunset` | `sunrise` or `sunset` |
 | `date` | string | today | `YYYY-MM-DD` |
@@ -117,7 +119,7 @@ Open [http://localhost:8080](http://localhost:8080) in your browser.
 2. **Select a date** — defaults to today; click to open a native calendar picker.
 3. **Pan and zoom** to the neighbourhood you want to search. The bbox display updates live and warns you if the area is too large (max 0.5° per side, ~50 km).
 4. **Adjust the threshold** — controls how strictly a street must align with the sun direction. 15° is a good default; lower is stricter.
-5. **Click the button** — the viewport is split into tiles, all fetched concurrently, deduplicated, and filtered by alignment.
+5. **Click the button** — DuckDB queries Overture Maps on S3 for the viewport, then filters by alignment.
 6. **Read the results:**
    - Coloured lines = aligned streets (green → yellow by alignment score)
    - **Compass rose** in the panel shows the exact sun direction with the azimuth in degrees (orange for sunset, gold for sunrise)
@@ -131,9 +133,8 @@ Open [http://localhost:8080](http://localhost:8080) in your browser.
 |---|---|
 | `fastapi` | Web framework |
 | `uvicorn` | ASGI server |
-| `httpx` | Async HTTP client for WFS requests |
+| `duckdb` | Query Overture Maps GeoParquet on S3 |
 | `astral` | Sunrise/sunset time and solar azimuth |
 | `numpy` | Vector arithmetic for cosine similarity |
 | CesiumJS 1.118 (CDN) | 3D globe visualisation |
-| PDOK achtergrondkaart (WMS) | Netherlands basemap (grey style) |
-| OpenStreetMap (tile CDN) | Global basemap fallback |
+| OpenStreetMap (tile CDN) | Global basemap |

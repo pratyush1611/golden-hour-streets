@@ -109,20 +109,6 @@
   osmLayer.brightness = 1.2;
   osmLayer.contrast   = 0.6;  // pulls darks toward white without clipping
 
-  // Layer 2 — PDOK achtergrondkaart grijs on top (Netherlands, transparent outside NL)
-  const pdokLayer = viewer.imageryLayers.addImageryProvider(
-    new Cesium.WebMapServiceImageryProvider({
-      url: "https://service.pdok.nl/brt/achtergrondkaart/wms/v2_0",
-      layers: "grijs",
-      parameters: { format: "image/png", transparent: true },
-      maximumLevel: 19,
-      credit: "© Kadaster / PDOK",
-    })
-  );
-  pdokLayer.brightness = 1.0;
-  pdokLayer.contrast   = 0.45;  // same wash — features stay visible
-
-  // Start over the Netherlands
   viewer.camera.flyTo({
     destination: Cesium.Cartesian3.fromDegrees(4.9, 52.37, 60000),
     duration: 0,
@@ -222,7 +208,7 @@
       const geom  = feature.geometry;
       const score = feature.properties.alignment_score;
       const color = scoreToColor(score, minScore);
-      const name  = feature.properties.sttNaam || "Unknown street";
+      const name  = feature.properties.streetName || "Unknown street";
       const bearing = feature.properties.street_bearing;
 
       const rings = geom.type === "MultiLineString"
@@ -278,7 +264,7 @@
     const btn = document.getElementById("find-btn");
 
     btn.disabled = true;
-    setStatus("Tiling viewport and fetching streets…");
+    setStatus("Querying Overture Maps for streets…");
     document.getElementById("info-panel").style.display = "none";
     document.getElementById("legend").style.display = "none";
 

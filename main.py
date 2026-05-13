@@ -1,17 +1,26 @@
+import asyncio
 import datetime
 import math
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-import httpx
 import numpy as np
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.services.overture import fetch_streets, load_stac_index
 from app.services.solar import SunMode, get_sun_info
-from app.services.wfs import fetch_streets
 
-app = FastAPI(title="Sunset Finder")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start Overture Maps metadata warmup in the background at server startup."""
+    asyncio.create_task(load_stac_index())
+    yield
+
+
+app = FastAPI(title="Sunset Finder", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "app" / "static"), name="static")
 
 STATIC_DIR = Path(__file__).parent / "app" / "static"
@@ -27,8 +36,8 @@ def validate_bbox(minlon: float, minlat: float, maxlon: float, maxlat: float) ->
         raise ValueError("bbox min values must be less than max values")
     if (maxlon - minlon) > MAX_BBOX_DEGREES or (maxlat - minlat) > MAX_BBOX_DEGREES:
         raise ValueError(f"bbox too large — max {MAX_BBOX_DEGREES}° per axis")
-    if not (2.5 <= minlon <= 7.5 and 50.0 <= minlat <= 53.7):
-        raise ValueError("bbox appears to be outside the Netherlands")
+    if not (-180.0 <= minlon and maxlon <= 180.0 and -90.0 <= minlat and maxlat <= 90.0):
+        raise ValueError("bbox coordinates out of valid range")
 
 
 def compute_street_alignment(
@@ -169,13 +178,11 @@ async def api_aligned_streets(
 
     sunset_az = sun_info["azimuth_deg"]
 
-    # Fetch streets from WFS
+    # Fetch streets from Overture Maps
     try:
         geojson = await fetch_streets(minlon, minlat, maxlon, maxlat)
-    except httpx.HTTPStatusError as e:
-        raise HTTPException(502, f"WFS service error: {e.response.status_code}")
-    except httpx.RequestError as e:
-        raise HTTPException(502, f"WFS connection error: {e}")
+    except Exception as e:
+        raise HTTPException(502, f"Error fetching street data: {e}")
 
     total_fetched    = len(geojson.get("features", []))
     tile_count       = geojson.get("tile_count", 1)
