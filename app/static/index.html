@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sunset Finder</title>
-  <script src="https://cesium.com/downloads/cesiumjs/releases/1.118/Build/Cesium/Cesium.js"></script>
-  <link href="https://cesium.com/downloads/cesiumjs/releases/1.118/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4/dist/maplibre-gl.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4/dist/maplibre-gl.css" rel="stylesheet">
   <link href="/static/style.css" rel="stylesheet">
 </head>
 <body>
 
-<div id="cesiumContainer"></div>
+<div id="map"></div>
 
 <div id="controls">
   <h2 id="panel-title">Sunset Street Finder</h2>
@@ -79,58 +79,72 @@
 </div>
 
 <script>
-  // Disable Ion entirely — we bring our own imagery
-  Cesium.Ion.defaultAccessToken = "";
-
-  const viewer = new Cesium.Viewer("cesiumContainer", {
-    baseLayer: false,   // prevents any Ion/default imagery from loading
-    terrainProvider: new Cesium.EllipsoidTerrainProvider(),
-    baseLayerPicker: false,
-    geocoder: false,
-    homeButton: false,
-    sceneModePicker: true,
-    navigationHelpButton: false,
-    animation: false,
-    timeline: false,
-    fullscreenButton: false,
-    infoBox: true,
-    selectionIndicator: false,
+  const map = new maplibregl.Map({
+    container: "map",
+    style: {
+      version: 8,
+      sources: {
+        osm: {
+          type: "raster",
+          tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+          tileSize: 256,
+          attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+        },
+      },
+      layers: [{
+        id: "osm",
+        type: "raster",
+        source: "osm",
+        paint: {
+          "raster-saturation": -0.9,
+          "raster-brightness-min": 0.2,
+          "raster-contrast": -0.3,
+        },
+      }],
+    },
+    center: [4.9, 52.37],
+    zoom: 13,
   });
 
-  // Layer 1 — OSM as global fallback, heavily desaturated
-  const osmLayer = viewer.imageryLayers.addImageryProvider(
-    new Cesium.UrlTemplateImageryProvider({
-      url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-      credit: "© OpenStreetMap contributors",
-      maximumLevel: 19,
-    })
-  );
-  osmLayer.saturation = 0.1;
-  osmLayer.brightness = 1.2;
-  osmLayer.contrast   = 0.6;  // pulls darks toward white without clipping
+  map.on("load", () => {
+    map.addSource("streets", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
 
-  // Layer 2 — PDOK achtergrondkaart grijs on top (Netherlands, transparent outside NL)
-  const pdokLayer = viewer.imageryLayers.addImageryProvider(
-    new Cesium.WebMapServiceImageryProvider({
-      url: "https://service.pdok.nl/brt/achtergrondkaart/wms/v2_0",
-      layers: "grijs",
-      parameters: { format: "image/png", transparent: true },
-      maximumLevel: 19,
-      credit: "© Kadaster / PDOK",
-    })
-  );
-  pdokLayer.brightness = 1.0;
-  pdokLayer.contrast   = 0.45;  // same wash — features stay visible
+    map.addLayer({
+      id: "streets-layer",
+      type: "line",
+      source: "streets",
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": 4,
+        "line-opacity": 0.92,
+      },
+    });
 
-  // Start over the Netherlands
-  viewer.camera.flyTo({
-    destination: Cesium.Cartesian3.fromDegrees(4.9, 52.37, 60000),
-    duration: 0,
+    map.on("click", "streets-layer", (e) => {
+      const props = e.features[0].properties;
+      new maplibregl.Popup()
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<strong>${props.streetName || "Unknown street"}</strong><br>` +
+          `Score: ${(props.alignment_score * 100).toFixed(1)}%<br>` +
+          `Bearing: ${props.street_bearing}°`
+        )
+        .addTo(map);
+    });
+
+    map.on("mouseenter", "streets-layer", () => { map.getCanvas().style.cursor = "pointer"; });
+    map.on("mouseleave", "streets-layer", () => { map.getCanvas().style.cursor = ""; });
+
+    updateBboxDisplay();
   });
 
   // Default date input to today
   document.getElementById("date-input").value =
-    new Date().toLocaleDateString("en-CA"); // gives YYYY-MM-DD in all locales
+    new Date().toLocaleDateString("en-CA");
 
   // ── Mode toggle ────────────────────────────────────────────────────────────
 
@@ -151,7 +165,6 @@
     document.getElementById("label-sunset").style.opacity  = isSunset ? "1"    : "0.35";
   });
 
-  // Initialise label opacity
   modeToggle.dispatchEvent(new Event("change"));
 
   // ── Viewport bbox ──────────────────────────────────────────────────────────
@@ -159,30 +172,25 @@
   const MAX_DEG = 0.5;
 
   function getViewportBbox() {
-    const rect = viewer.camera.computeViewRectangle(viewer.scene.globe.ellipsoid);
-    if (!rect) return null;
+    const b = map.getBounds();
     return {
-      minlon: Cesium.Math.toDegrees(rect.west),
-      minlat: Cesium.Math.toDegrees(rect.south),
-      maxlon: Cesium.Math.toDegrees(rect.east),
-      maxlat: Cesium.Math.toDegrees(rect.north),
+      minlon: b.getWest(),
+      minlat: b.getSouth(),
+      maxlon: b.getEast(),
+      maxlat: b.getNorth(),
     };
   }
 
   function updateBboxDisplay() {
-    const bbox = getViewportBbox();
+    const bbox    = getViewportBbox();
     const display = document.getElementById("bbox-display");
-    const hint   = document.getElementById("bbox-hint");
-
-    if (!bbox) {
-      display.textContent = "Unable to compute viewport";
-      return;
-    }
-
+    const hint    = document.getElementById("bbox-hint");
     const spanLon = bbox.maxlon - bbox.minlon;
     const spanLat = bbox.maxlat - bbox.minlat;
-    const str = `${bbox.minlon.toFixed(3)},${bbox.minlat.toFixed(3)},${bbox.maxlon.toFixed(3)},${bbox.maxlat.toFixed(3)}`;
-    display.textContent = str;
+
+    display.textContent =
+      `${bbox.minlon.toFixed(3)},${bbox.minlat.toFixed(3)},` +
+      `${bbox.maxlon.toFixed(3)},${bbox.maxlat.toFixed(3)}`;
 
     if (spanLon > MAX_DEG || spanLat > MAX_DEG) {
       hint.textContent = "Zoom in — area too large (max 0.5°)";
@@ -194,9 +202,7 @@
     }
   }
 
-  // Update bbox display as the camera moves
-  viewer.camera.changed.addEventListener(updateBboxDisplay);
-  updateBboxDisplay();
+  map.on("move", updateBboxDisplay);
 
   // ── Rendering ──────────────────────────────────────────────────────────────
 
@@ -208,42 +214,17 @@
 
   function scoreToColor(score, minScore) {
     const t = Math.max(0, Math.min(1, (score - minScore) / (1.0 - minScore)));
-    // blue-purple (marginal) → orange (perfect)
-    const r = (91  + t * (255 - 91))  / 255;
-    const g = (79  + t * (107 - 79))  / 255;
-    const b = (207 + t * (53  - 207)) / 255;
-    return new Cesium.Color(r, g, b, 0.92);
+    const r = Math.round(91  + t * (255 - 91));
+    const g = Math.round(79  + t * (107 - 79));
+    const b = Math.round(207 + t * (53  - 207));
+    return `rgb(${r},${g},${b})`;
   }
 
   function renderStreets(features, minScore) {
-    viewer.entities.removeAll();
-
-    for (const feature of features) {
-      const geom  = feature.geometry;
-      const score = feature.properties.alignment_score;
-      const color = scoreToColor(score, minScore);
-      const name  = feature.properties.sttNaam || "Unknown street";
-      const bearing = feature.properties.street_bearing;
-
-      const rings = geom.type === "MultiLineString"
-        ? geom.coordinates
-        : [geom.coordinates];
-
-      for (const ring of rings) {
-        const positions = ring.map(([lon, lat]) =>
-          Cesium.Cartesian3.fromDegrees(lon, lat)
-        );
-        viewer.entities.add({
-          name: `${name} — score ${(score * 100).toFixed(1)}%, bearing ${bearing}°`,
-          polyline: {
-            positions,
-            width: 4,
-            material: color,
-            clampToGround: true,
-          },
-        });
-      }
+    for (const f of features) {
+      f.properties.color = scoreToColor(f.properties.alignment_score, minScore);
     }
+    map.getSource("streets").setData({ type: "FeatureCollection", features });
   }
 
   function updateCompass(azimuthDeg, mode) {
@@ -258,14 +239,10 @@
   // ── Main action ────────────────────────────────────────────────────────────
 
   async function findSunsetStreets() {
-    const bbox = getViewportBbox();
-    if (!bbox) {
-      setStatus("Cannot compute viewport bbox", true);
-      return;
-    }
-
+    const bbox    = getViewportBbox();
     const spanLon = bbox.maxlon - bbox.minlon;
     const spanLat = bbox.maxlat - bbox.minlat;
+
     if (spanLon > MAX_DEG || spanLat > MAX_DEG) {
       setStatus("Zoom in first — area is too large (max 0.5° per side)", true);
       return;
@@ -274,13 +251,13 @@
     const bboxStr   = `${bbox.minlon},${bbox.minlat},${bbox.maxlon},${bbox.maxlat}`;
     const threshold = parseFloat(document.getElementById("threshold").value);
     const mode      = getMode();
-    const date      = document.getElementById("date-input").value; // YYYY-MM-DD
-    const btn = document.getElementById("find-btn");
+    const date      = document.getElementById("date-input").value;
+    const btn       = document.getElementById("find-btn");
 
     btn.disabled = true;
-    setStatus("Tiling viewport and fetching streets…");
+    setStatus("Querying Overture Maps for streets…");
     document.getElementById("info-panel").style.display = "none";
-    document.getElementById("legend").style.display = "none";
+    document.getElementById("legend").style.display     = "none";
 
     try {
       const res = await fetch(
@@ -295,28 +272,27 @@
       const eventLocal = new Date(data.sun_event.event_utc).toLocaleTimeString([], {
         hour: "2-digit", minute: "2-digit",
       });
-      document.getElementById("sunset-time").textContent = eventLocal;
+      document.getElementById("sunset-time").textContent  = eventLocal;
       document.getElementById("street-count").textContent = data.stats.total_aligned;
       document.getElementById("total-count").textContent  = data.stats.total_fetched;
       document.getElementById("truncation-warn").style.display =
         (data.stats.truncated_tiles > 0 || data.stats.failed_tiles > 0) ? "block" : "none";
       document.getElementById("truncation-warn").textContent =
         data.stats.failed_tiles > 0
-          ? `${data.stats.failed_tiles} tile(s) failed to load — results may be incomplete`
-          : `${data.stats.truncated_tiles} dense tile(s) hit the feature cap — zoom in for full coverage`;
+          ? `${data.stats.failed_tiles} file(s) failed to load — results may be incomplete`
+          : `${data.stats.truncated_tiles} file(s) hit the feature cap — zoom in for full coverage`;
       document.getElementById("event-label").textContent =
         mode === "sunrise" ? "Sunrise" : "Sunset";
       document.getElementById("info-panel").style.display = "block";
-      document.getElementById("legend").style.display = "block";
+      document.getElementById("legend").style.display     = "block";
 
-      const centreLon = (bbox.minlon + bbox.maxlon) / 2;
-      const centreLat = (bbox.minlat + bbox.maxlat) / 2;
-      const minScore  = Math.cos(threshold * Math.PI / 180);
-
+      const minScore = Math.cos(threshold * Math.PI / 180);
       renderStreets(data.features, minScore);
       updateCompass(data.sun_event.azimuth_deg, mode);
 
-      setStatus(`Done — ${data.stats.total_aligned} aligned streets from ${data.stats.total_fetched} fetched across ${data.stats.tile_count} tile(s).`);
+      setStatus(
+        `Done — ${data.stats.total_aligned} aligned streets from ${data.stats.total_fetched} fetched.`
+      );
     } catch (err) {
       setStatus(`Error: ${err.message}`, true);
     } finally {
